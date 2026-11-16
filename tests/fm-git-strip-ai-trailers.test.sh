@@ -430,6 +430,53 @@ SH
   pass "env-file writes the canonical hooks path so wrappers still chain the repository hook"
 }
 
+# Bound commits so a recursive wrapper fails instead of hanging the suite.
+# The alias case is portable; the native case exercises real MSYS path handling.
+test_hook_path_spellings_do_not_recurse() {
+  local spelling repo hooks invocation env_file body
+  # shellcheck source=bin/fm-timeout-lib.sh
+  . "$ROOT/bin/fm-timeout-lib.sh"
+  for spelling in alias native; do
+    if [ "$spelling" = native ] && ! command -v cygpath >/dev/null 2>&1; then
+      printf 'skip: native hook path spelling requires MSYS cygpath\n'
+      continue
+    fi
+    repo="$TMP_ROOT/path-$spelling"
+    make_repo "$repo"
+    hooks="$TMP_ROOT/hooks path-$spelling"
+    invocation="$hooks/../${hooks##*/}"
+    if [ "$spelling" = native ]; then
+      invocation=$(cygpath -w "$hooks")
+      case "$invocation" in
+      *\\*) ;;
+      *) fail "native hook path must contain backslashes: $invocation" ;;
+      esac
+    fi
+    "$STRIP" install "$invocation" "$repo" || fail "install failed for $spelling path"
+    env_file="$TMP_ROOT/path-$spelling.env"
+    "$STRIP" env-file "$invocation" "$env_file" || fail "env-file failed for $spelling path"
+    # Both the repository config and the worker overlay name this install,
+    # but Git may return a different spelling when the wrapper resolves it.
+    git -C "$repo" config core.hooksPath "$invocation"
+    # shellcheck disable=SC2016 # Positional parameters belong to the worker shell.
+    fm_run_timed 60 bash -c '. "$1" && exec git -C "$2" commit -q --allow-empty -m "fix: equivalent hook paths" --trailer "Co-authored-by: Cursor <cursoragent@cursor.com>"' _ "$env_file" "$repo" ||
+      fail "fresh $spelling hooks could not commit without recursion"
+    body=$(git -C "$repo" log -1 --format=%B)
+    assert_contains "$body" 'fix: equivalent hook paths' "the $spelling commit did not complete"
+    assert_not_contains "$body" 'cursoragent@cursor.com' "the $spelling commit kept the AI trailer"
+    # A differently spelled environment entry must also be removed so the
+    # project's actual hook still runs, not mistaken for the self-exec case.
+    git -C "$repo" config --unset core.hooksPath
+    printf '#!/usr/bin/env bash\nprintf ran > repo-hook.ran\n' >"$repo/.git/hooks/pre-commit"
+    chmod 700 "$repo/.git/hooks/pre-commit"
+    fm_run_timed 60 env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$invocation" \
+      git -C "$repo" commit -q --allow-empty -m 'fix: keep repository hooks' ||
+      fail "commit failed with the $spelling environment entry"
+    assert_present "$repo/repo-hook.ran" "the $spelling environment entry skipped the repository hook"
+    pass "fresh $spelling hook paths commit without recursion, strip trailers and chain repository hooks"
+  done
+}
+
 test_cortex_attribution_does_not_reach_the_commit_object() {
   local repo hooks body
   repo="$TMP_ROOT/cortex-object"
@@ -519,6 +566,7 @@ test_push_guard_install_runs_the_guard_before_chaining() {
   pass "install --push-guard writes a read-only pre-push that runs the guard before chaining"
 }
 
+test_hook_path_spellings_do_not_recurse
 test_cursor_trailer_does_not_reach_the_commit_object
 test_commandcode_trailer_is_stripped
 test_human_coauthor_is_kept

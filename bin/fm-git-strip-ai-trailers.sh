@@ -183,21 +183,26 @@ write_executable() {
 # is the other environment channel that can carry this directory as
 # core.hooksPath; only the repository's config files name its own hooks. Skip
 # when the lookup still names this launch's own hooks dir, meaning those files
-# point here, so the wrapper cannot recurse into itself. An empty
+# point here, so the wrapper cannot recurse into itself. Compare existing
+# directories physically so MSYS native and POSIX path spellings agree; keep
+# nonexistent paths unchanged, since a repository need not have hooks. An empty
 # core.hooksPath makes that lookup fail, but plain git reads it as "no hooks",
 # so the wrapper runs none; any other failure reruns the lookup to show git's
 # error and refuses.
 runtime_chain_body() {
   local ours=$1
   cat <<EOF
-ours=$(quote_for_hook "$ours")
+canonical_hooks_dir() {
+  (CDPATH='' cd -- "\$1" 2>/dev/null && pwd -P) || printf '%s\\n' "\$1"
+}
+ours=\$(canonical_hooks_dir $(quote_for_hook "$ours"))
 case \${GIT_CONFIG_COUNT:-} in
 '' | *[!0-9]*) ;;
 *)
   count=\$((10#\$GIT_CONFIG_COUNT)) i=0 kept=0
   while [ "\$i" -lt "\$count" ]; do
     key=GIT_CONFIG_KEY_\$i value=GIT_CONFIG_VALUE_\$i
-    if [ "\${!key-}" != core.hooksPath ] || [ "\${!value-}" != "\$ours" ]; then
+    if [ "\${!key-}" != core.hooksPath ] || [ "\$(canonical_hooks_dir "\${!value-}")" != "\$ours" ]; then
       [ "\$i" = "\$kept" ] || export "GIT_CONFIG_KEY_\$kept=\${!key-}" "GIT_CONFIG_VALUE_\$kept=\${!value-}"
       kept=\$((kept + 1))
     fi
@@ -215,6 +220,7 @@ orig=\$(unset GIT_CONFIG_PARAMETERS; git rev-parse --path-format=absolute --git-
   echo "fm-git-strip-ai-trailers: cannot resolve this repository's hooks directory; refusing to skip its \$name hook" >&2
   exit 1
 }
+orig=\$(canonical_hooks_dir "\$orig")
 if [ "\$orig" = "\$ours" ]; then
   exit 0
 fi
