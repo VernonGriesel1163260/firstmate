@@ -12,6 +12,41 @@ if [ "$(node -p 'process.platform')" != win32 ]; then
   exit 0
 fi
 
+# Exercise the real Bash owners too: stub-only invocation checks cannot catch
+# a native BASH_SOURCE path selecting the caller's directory for sibling libs.
+# Use an unrelated directory containing spaces and a private operational home.
+home="$TMP_ROOT/native path home"
+caller="$TMP_ROOT/unrelated caller"
+mkdir -p "$home/state" "$home/config" "$caller"
+export FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config"
+
+native_outcomes=$(cygpath -w "$ROOT/bin/fm-branch-outcome.sh")
+# Usage loads the real libraries without exercising the unrelated symlink lock,
+# which is unavailable on Windows hosts where ln -s falls back to a copy.
+out=$( ( cd "$caller" && bash "$native_outcomes" --help ) 2>&1)
+expect_code 2 "$?" "real outcome reader invoked through a native Windows path"
+case "$out" in
+  'usage: fm-branch-outcome.sh '*) ;;
+  *) fail "native Windows outcome reader did not reach argument handling: $out" ;;
+esac
+pass "real outcome reader resolves sibling libraries outside the caller directory"
+
+for library in \
+  fm-wake-lib.sh fm-classify-lib.sh fm-dod-lib.sh fm-external-review-lib.sh \
+  fm-lease-lib.sh fm-parent-channel-lib.sh fm-agent-process-lib.sh \
+  fm-session-lock-lib.sh fm-tmux-lib.sh backends/herdr.sh; do
+  native_library=$(cygpath -w "$ROOT/bin/$library")
+  # shellcheck disable=SC2016 # source path is the child shell's first argument
+  out=$( ( cd "$caller" && bash -eu -c '. "$1"' bash "$native_library" ) 2>&1)
+  expect_code 0 "$?" "native Windows sourcing of $library"
+  [ -z "$out" ] || fail "native sourcing of $library printed diagnostics: $out"
+done
+pass "audited sibling-library consumers accept native Windows source paths"
+
+native_reconcile=$(cygpath -w "$ROOT/bin/fm-inactive-reconcile.sh")
+out=$( ( cd "$caller" && bash "$native_reconcile" --help ) 2>&1)
+expect_code 0 "$?" "native Windows invocation of inactive reconciliation help"
+
 project="$TMP_ROOT/project"
 mkdir -p "$project/.pi/extensions/lib" "$project/bin" "$project/state"
 cp "$ROOT/.pi/extensions/fm-primary-turnend-guard.ts" "$project/.pi/extensions/"
