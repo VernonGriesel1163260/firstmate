@@ -624,7 +624,7 @@ cmd_register_task() {
         fm_procevent_source_lock_release "$id"
         die "cannot stage agent reply"
       }
-      if ! cat -- "$reply_source" > "$reply_dest" || ! chmod 0600 "$reply_dest"; then
+      if ! cat -- "$reply_source" > "$reply_dest" || ! fm_pr_private_file_secure 600 "$reply_dest"; then
         rm -f -- "$reply_dest"
         fm_procevent_source_lock_release "$id"
         die "cannot persist agent reply"
@@ -912,45 +912,15 @@ publish_pending() {  # [result-file-to-skip]
   printf '%s\n' "$published"
 }
 
-# Start one command as the leader of a fresh process group, either waiting for
-# it (the public `start` boundary) or detaching from it (reconcile's restart and
-# the runner's own owner guard). The guard deliberately gets its OWN group
-# rather than joining the runner's: it has to survive the group signal it sends,
-# and a member of the runner's group would also make that group read as alive
-# after the runner itself is gone.
-isolate_process() {  # <wait|detach> <command> [argv...]
-  local mode=$1 program
-  shift
-  # shellcheck disable=SC2016 # Perl owns every $ expression in this literal program.
-  program='my $mode = shift @ARGV;
-    defined(my $pid = fork) or exit 125;
-    if ($pid == 0) {
-      setpgrp(0, 0) or exit 125;
-      $ENV{FM_PROCEVENT_RUNNER_GROUP} = $$;
-      exec @ARGV;
-      exit 125;
-    }
-    exit 0 if $mode eq "detach";
-    waitpid($pid, 0) == $pid or exit 125;
-    my $status = $?;
-    exit(128 + ($status & 127)) if $status & 127;
-    exit($status >> 8);'
-  if [ "$mode" = wait ]; then
-    perl -e "$program" "$mode" "$@"
-    return $?
-  fi
-  perl -e "$program" "$mode" "$@" >/dev/null 2>&1 &
-}
-
 isolate_runner() {  # <wait|detach> <source-id>
-  isolate_process "$1" "$SCRIPT_DIR/fm-procevent.sh" _start "$2"
+  fm_procevent_isolate_process "$1" "$SCRIPT_DIR/fm-procevent.sh" _start "$2"
 }
 
 require_isolated_group() {  # <role>
   local role=$1 pgid
   [ "${FM_PROCEVENT_RUNNER_GROUP:-}" = "$$" ] \
     || die "$role process group was not isolated"
-  pgid=$(ps -o pgid= -p "$$" 2>/dev/null | tr -d '[:space:]') \
+  pgid=$(fm_procevent_process_group "$$") \
     || die "cannot inspect $role process group"
   [ -n "$pgid" ] || die "cannot inspect $role process group"
   [ "$pgid" = "$$" ] || die "$role does not lead its process group"
@@ -1487,7 +1457,7 @@ start_owner_guard() {  # <source-id>
   local identity ready value
   identity=$(fm_pid_identity "$$" 2>/dev/null) || return 1
   ready=$(umask 077; mktemp "$REG/.owner-guard-ready.XXXXXX") || return 1
-  if ! isolate_process detach "$SCRIPT_DIR/fm-procevent.sh" _owner-watchdog \
+  if ! fm_procevent_isolate_process detach "$SCRIPT_DIR/fm-procevent.sh" _owner-watchdog \
       "$1" "$$" "$identity" "$ready" "$CLAIM_STATE_DEVICE" "$CLAIM_STATE_INODE"; then
     rm -f -- "$ready"
     return 1
@@ -2058,7 +2028,7 @@ runner_group_signal() {  # <signal> <pid> <identity> [proved]
       1) fm_procevent_group_alive "$pid" && return 2; return 1 ;;
       *) return 2 ;;
     esac
-    pgid=$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d '[:space:]') || return 2
+    pgid=$(fm_procevent_process_group "$pid") || return 2
     [ "$pgid" = "$pid" ] || return 2
   fi
   # KNOWN LIMIT: portable shell cannot make this verification and signal atomic,

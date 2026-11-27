@@ -128,7 +128,7 @@ fm_merge_authority_persist() {  # <state> <task-id> <meta> <provider> <host> <pa
       || status=1
   fi
   if [ "$status" -eq 0 ]; then
-    chmod 0600 "$tmp" \
+    fm_pr_private_file_secure 600 "$tmp" \
       && fm_merge_authority_record_matches "$tmp" "$state_device" \
         "$provider" "$host" "$path" "$number" \
       && fm_pr_regular_destination_on_device_or_absent "$record" "$state_device" \

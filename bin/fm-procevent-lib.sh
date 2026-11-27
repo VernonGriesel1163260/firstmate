@@ -379,7 +379,7 @@ fm_procevent_registration_publish_locked() {  # <state> <adapter> <source-id> <a
     printf 'argc=%s\n' "$#"
     printf 'argv:\n'
     printf '%s\n' "$@"
-  } > "$tmp" && chmod 0600 "$tmp" \
+  } > "$tmp" && fm_pr_private_file_secure 600 "$tmp" \
     && identity=$(fm_pr_file_identity "$tmp") \
     && fm_procevent_launch_floor_reset_locked "$state" "$id" "$identity" \
     && mv -f -- "$tmp" "$dest"; then
@@ -414,7 +414,7 @@ fm_procevent_task_registration_publish_locked() {  # <state> <adapter> <source-i
     printf 'argc=%s\n' "$#"
     printf 'argv:\n'
     printf '%s\n' "$@"
-  } > "$tmp" && chmod 0600 "$tmp" \
+  } > "$tmp" && fm_pr_private_file_secure 600 "$tmp" \
     && identity=$(fm_pr_file_identity "$tmp") \
     && fm_procevent_launch_floor_reset_locked "$state" "$id" "$identity" \
     && mv -f -- "$tmp" "$dest"; then
@@ -458,7 +458,7 @@ fm_procevent_extension_registration_publish_locked() {  # <state> <adapter> <sou
     printf 'registration_token=%s\n' "$registration_token"
     printf 'argc=0\n'
     printf 'argv:\n'
-  } > "$tmp" && chmod 0600 "$tmp" \
+  } > "$tmp" && fm_pr_private_file_secure 600 "$tmp" \
     && identity=$(fm_pr_file_identity "$tmp") \
     && fm_procevent_launch_floor_reset_locked "$state" "$id" "$identity" \
     && mv -f -- "$tmp" "$dest"; then
@@ -479,7 +479,7 @@ fm_procevent_extension_registration_load_locked() {  # <state> <source-id>
   [ -f "$file" ] && [ ! -L "$file" ] || return 2
   owner_line=$(sed -n '2p' "$file") || return 2
   [ "$owner_line" = owner=extension ] || return 1
-  [ "$(fm_pr_file_mode "$file")" = 600 ] \
+  fm_pr_private_mode_valid "$file" 600 \
     && [ "$(fm_pr_file_link_count "$file")" = 1 ] || return 2
   {
     IFS= read -r adapter_line \
@@ -704,6 +704,48 @@ fm_procevent_claim_capture_reservation_reclaim_locked() {
   fm_procevent_claim_generation_gone_locked
 }
 
+# Start a command in a distinct, signalable process group. Both the runner
+# and its owner guard use this boundary; the guard gets its OWN group so it
+# survives signalling the runner. Perl setpgrp uses the MSYS namespace too.
+fm_procevent_isolate_process() {  # <wait|detach> <command> [argv...]
+  local mode=$1 program
+  shift
+  # shellcheck disable=SC2016 # Perl owns every $ expression in this literal program.
+  program='my $mode = shift @ARGV;
+    defined(my $pid = fork) or exit 125;
+    if ($pid == 0) {
+      setpgrp(0, 0) or exit 125;
+      $ENV{FM_PROCEVENT_RUNNER_GROUP} = $$;
+      exec @ARGV;
+      exit 125;
+    }
+    exit 0 if $mode eq "detach";
+    waitpid($pid, 0) == $pid or exit 125;
+    my $status = $?;
+    exit(128 + ($status & 127)) if $status & 127;
+    exit($status >> 8);'
+  if [ "$mode" = wait ]; then
+    perl -e "$program" "$mode" "$@"
+    return $?
+  fi
+  perl -e "$program" "$mode" "$@" >/dev/null 2>&1 &
+}
+
+# Query the same process-group namespace used by kill below. MSYS/Cygwin
+# exposes its real PGID in /proc, while its ps rejects POSIX -o. Do not skip
+# the leadership check or substitute a Windows PID for this MSYS process id.
+fm_procevent_process_group() {  # <pid>
+  local pid=$1 pgid=''
+  case "$pid" in ''|*[!0-9]*|0) return 1 ;; esac
+  if fm_pr_windows_permissions; then
+    { IFS= read -r pgid < "/proc/$pid/pgid"; } 2>/dev/null || [ -n "$pgid" ] || return 1
+  else
+    pgid=$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d '[:space:]') || return 1
+  fi
+  case "$pgid" in ''|*[!0-9]*|0) return 1 ;; esac
+  printf '%s\n' "$pgid"
+}
+
 # fm_procevent_group_alive <pid>
 # True while any process remains in the runner's numeric process group. A runner
 # starts as its own group leader, but after that leader exits a same-numbered
@@ -833,7 +875,7 @@ fm_procevent_claim_acquire_locked() {
     printf '%s\n%s\n%s\n%s\n%s\n%s\nactive\n%s\n%s\n%s\n%s\n%s\n' \
       "$home" "$pid" "$token" "$identity" "$reg_dir" "$reg_identity" \
       "$state_root" "$state_device" "$state_inode" "$state_owner" "$state_mode" > "$tmp" || status=1
-    [ "$status" -ne 0 ] || chmod 0600 "$tmp" || status=1
+    [ "$status" -ne 0 ] || fm_pr_private_file_secure 600 "$tmp" || status=1
     [ "$status" -ne 0 ] || mv -f -- "$tmp" "$claim" || status=1
     if [ "$status" -eq 0 ]; then
       FM_PROCEVENT_CLAIM_TOKEN=$token
@@ -866,7 +908,7 @@ fm_procevent_claim_mark_terminal_locked() {
       "$FM_PROCEVENT_CLAIM_REG_IDENTITY" "$FM_PROCEVENT_CLAIM_STATE_ROOT" \
       "$FM_PROCEVENT_CLAIM_STATE_DEVICE" "$FM_PROCEVENT_CLAIM_STATE_INODE" \
       "$FM_PROCEVENT_CLAIM_STATE_OWNER" "$FM_PROCEVENT_CLAIM_STATE_MODE" > "$tmp" \
-      && chmod 0600 "$tmp" \
+      && fm_pr_private_file_secure 600 "$tmp" \
       && mv -f -- "$tmp" "$claim"; then
       return 0
     else
@@ -878,7 +920,7 @@ fm_procevent_claim_mark_terminal_locked() {
     "$FM_PROCEVENT_CLAIM_HOME" "$FM_PROCEVENT_CLAIM_PID" "$FM_PROCEVENT_CLAIM_TOKEN" \
     "$FM_PROCEVENT_CLAIM_IDENTITY" "$FM_PROCEVENT_CLAIM_REG_DIR" \
     "$FM_PROCEVENT_CLAIM_REG_IDENTITY" > "$tmp" \
-    && chmod 0600 "$tmp" \
+    && fm_pr_private_file_secure 600 "$tmp" \
     && mv -f -- "$tmp" "$claim"; then
     return 0
   else
@@ -909,7 +951,7 @@ fm_procevent_claim_adopt_registration_locked() {  # <source-id> <home> <pid> <to
       "$FM_PROCEVENT_CLAIM_STATE_ROOT" "$FM_PROCEVENT_CLAIM_STATE_DEVICE" \
       "$FM_PROCEVENT_CLAIM_STATE_INODE" "$FM_PROCEVENT_CLAIM_STATE_OWNER" \
       "$FM_PROCEVENT_CLAIM_STATE_MODE" > "$tmp" \
-      && chmod 0600 "$tmp" \
+      && fm_pr_private_file_secure 600 "$tmp" \
       && mv -f -- "$tmp" "$claim"; then
       FM_PROCEVENT_CLAIM_REG_IDENTITY=$reg_identity
       return 0
@@ -920,7 +962,7 @@ fm_procevent_claim_adopt_registration_locked() {  # <source-id> <home> <pid> <to
   if printf '%s\n%s\n%s\n%s\n%s\n%s\nactive\n' \
     "$FM_PROCEVENT_CLAIM_HOME" "$FM_PROCEVENT_CLAIM_PID" "$FM_PROCEVENT_CLAIM_TOKEN" \
     "$FM_PROCEVENT_CLAIM_IDENTITY" "$FM_PROCEVENT_CLAIM_REG_DIR" "$reg_identity" > "$tmp" \
-    && chmod 0600 "$tmp" \
+    && fm_pr_private_file_secure 600 "$tmp" \
     && mv -f -- "$tmp" "$claim"; then
     FM_PROCEVENT_CLAIM_REG_IDENTITY=$reg_identity
     return 0
@@ -1169,15 +1211,15 @@ fm_procevent_capture() {
     rm -f -- "$tmp" "$adapter_tmp" "$owner_tmp" "$extension_tmp"
     return 1
   fi
-  if ! chmod 0600 "$tmp" "$adapter_tmp"; then
+  if ! fm_pr_private_file_secure 600 "$tmp" "$adapter_tmp"; then
     rm -f -- "$tmp" "$adapter_tmp" "$owner_tmp" "$extension_tmp"
     return 1
   fi
-  if [ "$#" -eq 5 ] && ! chmod 0600 "$owner_tmp"; then
+  if [ "$#" -eq 5 ] && ! fm_pr_private_file_secure 600 "$owner_tmp"; then
     rm -f -- "$tmp" "$adapter_tmp" "$owner_tmp" "$extension_tmp"
     return 1
   fi
-  if [ "$#" -eq 9 ] && ! chmod 0600 "$extension_tmp"; then
+  if [ "$#" -eq 9 ] && ! fm_pr_private_file_secure 600 "$extension_tmp"; then
     rm -f -- "$tmp" "$adapter_tmp" "$owner_tmp" "$extension_tmp"
     return 1
   fi
@@ -1288,7 +1330,7 @@ fm_procevent_mark_handled() {
   marker=$(fm_procevent_handled_marker "$state" "$id" "$seq")
   [ ! -L "$marker" ] || return 2
   tmp=$(umask 077; mktemp "$inbox/.handled.XXXXXX") || return 2
-  if ! chmod 0600 "$tmp"; then
+  if ! fm_pr_private_file_secure 600 "$tmp"; then
     rm -f -- "$tmp"
     return 2
   fi
@@ -1335,7 +1377,7 @@ fm_procevent_result_extension_load() {  # <result-path>
   local package_line binding_line extra
   [ -e "$file" ] || return 1
   [ -f "$file" ] && [ ! -L "$file" ] || return 2
-  [ "$(fm_pr_file_mode "$file")" = 600 ] \
+  fm_pr_private_mode_valid "$file" 600 \
     && [ "$(fm_pr_file_link_count "$file")" = 1 ] || return 2
   {
     IFS= read -r schema_line \

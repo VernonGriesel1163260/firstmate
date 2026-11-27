@@ -429,6 +429,43 @@ fm_pr_sha256() {
   fi
 }
 
+# Native ACLs are the security authority on Windows: noacl stat/chmod modes
+# are synthesized from the READER's umask, not persisted file permissions.
+fm_pr_windows_permissions() {
+  case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; *) return 1 ;; esac
+}
+
+fm_pr_private_acl() {  # <secure|validate> <file>
+  local helper path
+  helper=$(cygpath -w "$_FM_PR_LIB_ROOT/bin/fm-private-file.ps1") || return 1
+  path=$(cygpath -w "$2") || return 1
+  powershell.exe -NoProfile -NonInteractive -File "$helper" "$1" "$path" </dev/null
+}
+
+fm_pr_private_file_secure() {  # <600|700> <file> [file...]
+  local mode=$1 path
+  shift
+  case "$mode" in 600|700) ;; *) return 1 ;; esac
+  for path in "$@"; do
+    [ -f "$path" ] && [ ! -L "$path" ] || return 1
+    [ "$(fm_pr_file_link_count "$path")" = 1 ] || return 1
+    if fm_pr_windows_permissions; then
+      fm_pr_private_acl secure "$path" || return 1
+    else
+      chmod "$mode" "$path" || return 1
+    fi
+  done
+}
+
+fm_pr_private_mode_valid() {  # <file> <600|700>
+  case "$2" in 600|700) ;; *) return 1 ;; esac
+  if fm_pr_windows_permissions; then
+    fm_pr_private_acl validate "$1"
+  else
+    [ "$(fm_pr_file_mode "$1")" = "$2" ]
+  fi
+}
+
 # Callers pass the containing directory's device read in the same invocation,
 # never a persisted one, so this compares two live readings and survives a
 # remount that renumbers the volume. It refuses a file that is not on that
@@ -437,7 +474,7 @@ fm_pr_sha256() {
 fm_pr_private_file_valid() {
   local path=$1 mode=$2 device=$3
   [ -f "$path" ] && [ ! -L "$path" ] || return 1
-  [ "$(fm_pr_file_mode "$path")" = "$mode" ] || return 1
+  fm_pr_private_mode_valid "$path" "$mode" || return 1
   [ "$(fm_pr_file_device "$path")" = "$device" ] || return 1
   [ "$(fm_pr_file_link_count "$path")" = 1 ]
 }
@@ -656,7 +693,7 @@ fm_pr_poll_prepare() {
   }
 
   if ! printf '%s\n%s\n%s\n%s\n%s\n' "$provider" "$url" "$host" "$path" "$number" > "$FM_PR_POLL_DATA_TMP" \
-    || ! chmod 0600 "$FM_PR_POLL_DATA_TMP" \
+    || ! fm_pr_private_file_secure 600 "$FM_PR_POLL_DATA_TMP" \
     || ! fm_pr_private_file_valid "$FM_PR_POLL_DATA_TMP" 600 "$FM_PR_POLL_STATE_DEVICE" \
     || ! fm_pr_poll_data_parse "$FM_PR_POLL_DATA_TMP" \
     || [ "$FM_PR_DATA_PROVIDER" != "$provider" ] \
@@ -665,7 +702,7 @@ fm_pr_poll_prepare() {
     || [ "$FM_PR_DATA_PATH" != "$path" ] \
     || [ "$FM_PR_DATA_NUMBER" != "$number" ] \
     || ! cp "$template" "$FM_PR_POLL_CHECK_TMP" \
-    || ! chmod 0600 "$FM_PR_POLL_CHECK_TMP" \
+    || ! fm_pr_private_file_secure 600 "$FM_PR_POLL_CHECK_TMP" \
     || ! fm_pr_private_file_valid "$FM_PR_POLL_CHECK_TMP" 600 "$FM_PR_POLL_STATE_DEVICE" \
     || ! cmp -s "$template" "$FM_PR_POLL_CHECK_TMP"; then
     fm_pr_poll_cleanup
@@ -680,7 +717,7 @@ fm_pr_poll_prepare() {
       "$FM_PR_POLL_EXPECT_DATA_HASH" "$FM_PR_POLL_EXPECT_TEMPLATE_HASH" \
       "$FM_PR_POLL_EXPECT_DATA_IDENTITY" "$FM_PR_POLL_EXPECT_CHECK_IDENTITY" \
       > "$FM_PR_POLL_REG_TMP" \
-    || ! chmod 0600 "$FM_PR_POLL_REG_TMP" \
+    || ! fm_pr_private_file_secure 600 "$FM_PR_POLL_REG_TMP" \
     || ! fm_pr_private_file_valid "$FM_PR_POLL_REG_TMP" 600 "$FM_PR_POLL_STATE_DEVICE" \
     || ! fm_pr_poll_registration_parse "$FM_PR_POLL_REG_TMP" \
     || [ "$FM_PR_REG_ID" != "$id" ] \
@@ -870,7 +907,7 @@ fm_pr_poll_registration_rerecord_device() {  # <state> <id> <template>
   if ! printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
       fm-pr-poll-registration-v2 "$id_line" "$provider" "$url" "$host" "$path" "$number" \
       "$data_hash" "$template_hash" "$data_identity" "$check_identity" > "$tmp" \
-    || ! chmod 0600 "$tmp" \
+    || ! fm_pr_private_file_secure 600 "$tmp" \
     || ! fm_pr_private_file_valid "$tmp" 600 "$state_device" \
     || ! fm_pr_poll_registration_parse "$tmp" \
     || [ "$FM_PR_REG_ID" != "$id" ] \
@@ -1600,7 +1637,7 @@ fm_pr_poll_retirement_publish() {
       "$FM_PR_POLL_SNAPSHOT_REG_HASH" \
       "$FM_PR_POLL_SNAPSHOT_REG_IDENTITY" \
       merged > "$tmp" \
-    || ! chmod 0600 "$tmp" \
+    || ! fm_pr_private_file_secure 600 "$tmp" \
     || ! fm_pr_private_file_valid "$tmp" 600 "$state_device" \
     || ! fm_pr_poll_retirement_parse "$tmp" \
     || [ "$FM_PR_RETIRE_ID" != "$id" ] \
@@ -1719,7 +1756,7 @@ fm_pr_poll_merge_mark_notified() {  # <state> <id> <provider> <host> <path> <num
   tmp=$(mktemp "$state/.fm-pr-poll-merge-notified.XXXXXX") || return 1
   if ! printf '%s\n%s\n%s\n%s\n%s\n' \
       fm-pr-poll-merge-notified-v1 "$provider" "$host" "$path" "$number" > "$tmp" \
-    || ! chmod 0600 "$tmp" \
+    || ! fm_pr_private_file_secure 600 "$tmp" \
     || ! fm_pr_poll_merge_marker_matches "$tmp" "$state_device" \
       "$provider" "$host" "$path" "$number" \
     || ! fm_pr_regular_destination_on_device_or_absent "$marker" "$state_device" \
@@ -1833,7 +1870,7 @@ fm_pr_poll_degraded_mark_notified() {  # <state> <id> <provider> <host> <path> <
   tmp=$(mktemp "$state/.fm-pr-poll-degraded.XXXXXX") || return 1
   if ! printf '%s\n%s\n%s\n%s\n%s\n%s\n' \
       fm-pr-poll-degraded-notified-v1 "$provider" "$host" "$path" "$number" "$identity" > "$tmp" \
-    || ! chmod 0600 "$tmp" \
+    || ! fm_pr_private_file_secure 600 "$tmp" \
     || ! fm_pr_poll_degraded_marker_matches "$tmp" "$state_device" \
       "$provider" "$host" "$path" "$number" "$identity" \
     || ! fm_pr_regular_destination_on_device_or_absent "$marker" "$state_device" \
