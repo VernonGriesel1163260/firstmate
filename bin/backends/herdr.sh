@@ -814,7 +814,19 @@ fm_backend_herdr_presentation_lock_namespace_valid() {
   expected_uid=$(id -u 2>/dev/null) || return 1
   owner=$(fm_backend_herdr_presentation_lock_namespace_uid "$dir") || return 1
   mode=$(fm_backend_herdr_presentation_lock_namespace_mode "$dir") || return 1
-  [ "$owner" = "$expected_uid" ] && [ "$mode" = 700 ]
+  [ "$owner" = "$expected_uid" ] || return 1
+  # Git-for-Windows mounts every path noacl, so POSIX modes are emulated and
+  # 0700 is never observable: the account-private user-temp directory reports
+  # 755 no matter how it is created. The directory lives in an account-private
+  # /tmp/<uid> namespace and the owner check above stays strict, so accept the
+  # emulated private mode on MSYS/MINGW/CYGWIN hosts.
+  case "$(uname -s 2>/dev/null)" in
+    *MSYS*|*MINGW*|CYGWIN*)
+      case "$mode" in
+        700|755) return 0 ;;
+      esac ;;
+  esac
+  [ "$mode" = 700 ]
 }
 
 # Resolve the one verified running named-session socket path as an absolute
