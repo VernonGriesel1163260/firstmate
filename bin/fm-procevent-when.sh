@@ -223,11 +223,11 @@ cmd_arm() {
     printf '%s\n' "${cond[@]}"
     printf '%s\n' "${act[@]}"
   } > "$tmp" || { rm -f -- "$tmp"; die "cannot write the spec"; }
-  chmod 0600 "$tmp" || { rm -f -- "$tmp"; die "cannot secure the spec"; }
+  fm_pr_private_file_secure 600 "$tmp" || { rm -f -- "$tmp"; die "cannot secure the spec"; }
   hash=$(fm_pr_sha256 "$tmp") || { rm -f -- "$tmp"; die "cannot hash the spec"; }
   trust_tmp=$(umask 077; mktemp "$WHEN_DIR/.trust.XXXXXX") || { rm -f -- "$tmp"; die "cannot stage the trust record"; }
   printf 'fm-when-trust-v1\n%s\n' "$hash" > "$trust_tmp" || { rm -f -- "$tmp" "$trust_tmp"; die "cannot write the trust record"; }
-  chmod 0600 "$trust_tmp" || { rm -f -- "$tmp" "$trust_tmp"; die "cannot secure the trust record"; }
+  fm_pr_private_file_secure 600 "$trust_tmp" || { rm -f -- "$tmp" "$trust_tmp"; die "cannot secure the trust record"; }
   mv -f -- "$tmp" "$(spec_file "$sid")" || { rm -f -- "$tmp" "$trust_tmp"; die "cannot publish the spec"; }
   mv -f -- "$trust_tmp" "$(trust_file "$sid")" || { rm -f -- "$(spec_file "$sid")" "$trust_tmp"; die "cannot publish the trust record"; }
   if ! fm_pr_private_file_valid "$(spec_file "$sid")" 600 "$device" \
@@ -527,11 +527,11 @@ publish_spec() {
     printf '%s\n' "${COND_ARGV[@]}"
     printf '%s\n' "${ACT_ARGV[@]}"
   } > "$tmp" || { rm -f -- "$tmp"; return 1; }
-  chmod 0600 "$tmp" || { rm -f -- "$tmp"; return 1; }
+  fm_pr_private_file_secure 600 "$tmp" || { rm -f -- "$tmp"; return 1; }
   hash=$(fm_pr_sha256 "$tmp") || { rm -f -- "$tmp"; return 1; }
   trust_tmp=$(umask 077; mktemp "$WHEN_DIR/.trust.XXXXXX") || { rm -f -- "$tmp"; return 1; }
   printf 'fm-when-trust-v1\n%s\n' "$hash" > "$trust_tmp" || { rm -f -- "$tmp" "$trust_tmp"; return 1; }
-  chmod 0600 "$trust_tmp" || { rm -f -- "$tmp" "$trust_tmp"; return 1; }
+  fm_pr_private_file_secure 600 "$trust_tmp" || { rm -f -- "$tmp" "$trust_tmp"; return 1; }
   mv -f -- "$tmp" "$(spec_file "$sid")" || { rm -f -- "$tmp" "$trust_tmp"; return 1; }
   mv -f -- "$trust_tmp" "$(trust_file "$sid")" || { rm -f -- "$(spec_file "$sid")" "$trust_tmp"; return 1; }
   if ! fm_pr_private_file_valid "$(spec_file "$sid")" 600 "$device" \

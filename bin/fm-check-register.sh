@@ -34,7 +34,7 @@ umask 077
 TMP=$(mktemp "$STATE/.fm-custom-check-trust.XXXXXX") || exit 1
 trap '[ -z "$TMP" ] || rm -f -- "$TMP"' EXIT HUP INT TERM
 printf '%s\n%s\n' fm-custom-check-v1 "$HASH" > "$TMP" || exit 1
-chmod 0600 "$TMP" || exit 1
+fm_pr_private_file_secure 600 "$TMP" || exit 1
 fm_pr_regular_destination_on_device_or_absent "$TRUST" "$STATE_DEVICE" || exit 1
 mv -f -- "$TMP" "$TRUST" || exit 1
 TMP=

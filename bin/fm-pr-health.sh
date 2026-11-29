@@ -485,7 +485,7 @@ arm() {
     "export FM_DATA_OVERRIDE=$(printf '%q' "$DATA")" \
     "export FM_CONFIG_OVERRIDE=$(printf '%q' "$CONFIG")" \
     "exec $(printf '%q' "$SCRIPT_DIR/fm-pr-health.sh") poll" > "$staged"
-  chmod 700 "$staged"
+  fm_pr_private_file_secure 700 "$staged"
   mv -f -- "$staged" "$STATE/pr-health.check.sh"
   "$SCRIPT_DIR/fm-check-register.sh" pr-health
   "$SCRIPT_DIR/fm-contributions.sh" arm >/dev/null || fail 'the contribution observer could not be armed'

@@ -391,14 +391,14 @@ shim_write() {
   device=$(fm_pr_file_device "$STATE") || return 1
   [ -n "$device" ] || return 1
   fm_pr_regular_destination_on_device_or_absent "$CHECK_SHIM" "$device" || return 1
-  if [ -e "$CHECK_SHIM" ] && [ "$(fm_pr_file_mode "$CHECK_SHIM")" = 700 ] \
+  if [ -e "$CHECK_SHIM" ] && fm_pr_private_mode_valid "$CHECK_SHIM" 700 \
     && [ "$(cat "$CHECK_SHIM" 2>/dev/null)" = "$want" ]; then
     return 0
   fi
   tmp=$(umask 077; mktemp "$STATE/.fm-usage-warner-check.XXXXXX" 2>/dev/null) || return 1
   SHIM_WRITE_TMP=$tmp
   if ! printf '%s\n' "$want" > "$tmp" \
-    || ! chmod 0700 "$tmp" \
+    || ! fm_pr_private_file_secure 700 "$tmp" \
     || ! fm_pr_private_file_valid "$tmp" 700 "$device"; then
     rm -f -- "$tmp"
     SHIM_WRITE_TMP=
@@ -420,7 +420,7 @@ shim_backup() {
   [ -n "$device" ] || return 1
   tmp=$(umask 077; mktemp "$STATE/.fm-usage-warner-check.XXXXXX" 2>/dev/null) || return 1
   if ! cat "$CHECK_SHIM" > "$tmp" 2>/dev/null \
-    || ! chmod 0700 "$tmp" \
+    || ! fm_pr_private_file_secure 700 "$tmp" \
     || ! fm_pr_private_file_valid "$tmp" 700 "$device"; then
     rm -f -- "$tmp"
     return 1

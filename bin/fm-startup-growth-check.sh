@@ -315,13 +315,13 @@ ARM_BACKUP=
 shim_write() {  # <wanted-bytes> <state-device>
   local want=$1 device=$2
   fm_pr_regular_destination_on_device_or_absent "$CHECK_SHIM" "$device" || return 1
-  if [ -e "$CHECK_SHIM" ] && [ "$(fm_pr_file_mode "$CHECK_SHIM")" = 700 ] \
+  if [ -e "$CHECK_SHIM" ] && fm_pr_private_mode_valid "$CHECK_SHIM" 700 \
     && [ "$(cat "$CHECK_SHIM" 2>/dev/null)" = "$want" ]; then
     return 0
   fi
   SHIM_TMP=$(umask 077; mktemp "$STATE/.startup-growth-check-shim.XXXXXX" 2>/dev/null) || return 1
   if ! printf '%s\n' "$want" > "$SHIM_TMP" \
-    || ! chmod 0700 "$SHIM_TMP" \
+    || ! fm_pr_private_file_secure 700 "$SHIM_TMP" \
     || ! fm_pr_private_file_valid "$SHIM_TMP" 700 "$device" \
     || ! fm_pr_regular_destination_on_device_or_absent "$CHECK_SHIM" "$device" \
     || ! mv -f -- "$SHIM_TMP" "$CHECK_SHIM"; then
@@ -337,7 +337,7 @@ shim_backup() {  # <state-device>
   local device=$1 tmp
   tmp=$(umask 077; mktemp "$STATE/.startup-growth-check-shim.XXXXXX" 2>/dev/null) || return 1
   if ! cat "$CHECK_SHIM" > "$tmp" 2>/dev/null \
-    || ! chmod 0700 "$tmp" \
+    || ! fm_pr_private_file_secure 700 "$tmp" \
     || ! fm_pr_private_file_valid "$tmp" 700 "$device"; then
     rm -f -- "$tmp"
     return 1
