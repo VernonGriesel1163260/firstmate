@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck source=bin/fm-hermes-process-lib.sh
-. "${BASH_SOURCE[0]%/*}/fm-hermes-process-lib.sh"
+. "$(s=${BASH_SOURCE[0]//\\//}; d=${s%/*}; [ "$d" != "$s" ] || d=.; cd "${d:-/}" && pwd)/fm-hermes-process-lib.sh"
 
 # fm-tmux-lib.sh — shared tmux pane primitives for firstmate.
 #
@@ -46,8 +46,9 @@
 
 # The sibling directory is derived without forking dirname, because a backend
 # probe can re-source this adapter inside a subshell on every watcher cycle.
-_FM_TMUX_LIB_DIR=${BASH_SOURCE[0]%/*}
-[ "$_FM_TMUX_LIB_DIR" != "${BASH_SOURCE[0]}" ] || _FM_TMUX_LIB_DIR=.
+_FM_TMUX_LIB_DIR=${BASH_SOURCE[0]//\\//}
+_FM_TMUX_LIB_DIR=${_FM_TMUX_LIB_DIR%/*}
+[ "$_FM_TMUX_LIB_DIR" != "${BASH_SOURCE[0]//\\//}" ] || _FM_TMUX_LIB_DIR=.
 # shellcheck source=bin/fm-composer-lib.sh
 . "${_FM_TMUX_LIB_DIR:-/}/fm-composer-lib.sh"
 # shellcheck source=bin/fm-cursor-lib.sh
