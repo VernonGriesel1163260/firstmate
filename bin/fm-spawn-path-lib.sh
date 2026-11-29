@@ -31,6 +31,12 @@ fm_spawn_shell_worktree_path() { # <target>
     # read requires a complete line: never publish a partially written path.
     if [ -f "$reply_file" ] && IFS= read -r path < "$reply_file" && [ -n "$path" ]; then
       path=${path%$'\r'}
+      # Windows PowerShell 5.1 redirection writes UTF-16LE with a BOM; bash read
+      # drops the NUL padding but keeps the BOM bytes, so a discovered path
+      # would carry "\377\376" (or a UTF-8 BOM) and then fail cygpath and every
+      # downstream comparison. Strip both BOM forms before use.
+      path=${path#$'\377\376'}
+      path=${path#$'\357\273\277'}
       rm -rf -- "$reply_dir"
       [ -n "$path" ] || return 1
       case "$OSTYPE" in
